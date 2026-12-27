@@ -111,12 +111,71 @@ async function handleWebhookEvent(payload) {
   }
 }
 
+
+// ---- Razorpay payments ----
+const RZP_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
+const RZP_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const PLANS = { creator_1m:5900, creator_2m:34900, creator_6m:89900, creator_12m:149900, business_1m:99900 };
+const PAYMENTS_FILE = path.join(DATA_DIR, 'payments.json');
+function cors(res){ res.setHeader('Access-Control-Allow-Origin','https://pinkdm.in'); res.setHeader('Access-Control-Allow-Headers','Content-Type'); res.setHeader('Access-Control-Allow-Methods','POST,OPTIONS'); }
+function jsonBody(req){ return new Promise(r=>{ const c=[]; req.on('data',x=>c.push(x)); req.on('end',()=>{ try{r(JSON.parse(Buffer.concat(c).toString()||'{}'))}catch{r({})} }); }); }
+function storePayment(p){ fs.mkdirSync(DATA_DIR,{recursive:true}); let a=[]; try{a=JSON.parse(fs.readFileSync(PAYMENTS_FILE,'utf8'))}catch{} a.push(p); fs.writeFileSync(PAYMENTS_FILE,JSON.stringify(a,null,2)); }
+async function handleCreateOrder(req,res){
+  cors(res);
+  const b=await jsonBody(req);
+  const amount=PLANS[b.plan];
+  if(!amount){ res.writeHead(400,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Invalid plan'})); }
+  if(!RZP_KEY_ID||!RZP_KEY_SECRET){ res.writeHead(503,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Payments not configured yet'})); }
+  const receipt='pinkdm_'+Date.now();
+  const r=await fetch('https://api.razorpay.com/v1/orders',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Basic '+Buffer.from(RZP_KEY_ID+':'+RZP_KEY_SECRET).toString('base64')},body:JSON.stringify({amount,currency:'INR',receipt,notes:{plan:b.plan,email:String(b.email||'').slice(0,100),instagram:String(b.instagram||'').slice(0,50)}})});
+  const j=await r.json();
+  console.log('[payment] create-order',b.plan,r.status,j.id||j.error);
+  if(!r.ok){ res.writeHead(502,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Could not create order'})); }
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({order_id:j.id,amount:j.amount,currency:j.currency,key_id:RZP_KEY_ID,plan:b.plan}));
+}
+async function handleVerifyPayment(req,res){
+  cors(res);
+  const b=await jsonBody(req);
+  const expected=crypto.createHmac('sha256',RZP_KEY_SECRET).update(b.razorpay_order_id+'|'+b.razorpay_payment_id).digest('hex');
+  const ok=RZP_KEY_SECRET && expected===b.razorpay_signature;
+  console.log('[payment] verify',b.razorpay_order_id,ok?'OK':'FAILED');
+  if(ok) storePayment({at:new Date().toISOString(),order_id:b.razorpay_order_id,payment_id:b.razorpay_payment_id,plan:b.plan,email:b.email,instagram:b.instagram});
+  res.writeHead(ok?200:400,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({verified:ok}));
+}
+
+
+const RZP_PLAN_CREATOR = process.env.RAZORPAY_PLAN_CREATOR || '';
+async function handleCreateSubscription(req,res){
+  cors(res);
+  const b=await jsonBody(req);
+  if(!RZP_KEY_ID||!RZP_KEY_SECRET||!RZP_PLAN_CREATOR){ res.writeHead(503,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Subscription not configured yet'})); }
+  const startAt=Math.floor(Date.now()/1000)+30*24*3600;
+  const r=await fetch('https://api.razorpay.com/v1/subscriptions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Basic '+Buffer.from(RZP_KEY_ID+':'+RZP_KEY_SECRET).toString('base64')},body:JSON.stringify({plan_id:RZP_PLAN_CREATOR,total_count:120,start_at:startAt,customer_notify:1,upfront_amount:5900,notes:{plan:'creator_1m',email:String(b.email||'').slice(0,100),instagram:String(b.instagram||'').slice(0,50)}})});
+  const j=await r.json();
+  console.log('[payment] create-subscription',r.status,j.id||j.error);
+  if(!r.ok){ res.writeHead(502,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Could not create subscription'})); }
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({subscription_id:j.id,key_id:RZP_KEY_ID}));
+}
+async function handleVerifySubscription(req,res){
+  cors(res);
+  const b=await jsonBody(req);
+  const expected=crypto.createHmac('sha256',RZP_KEY_SECRET).update(b.razorpay_payment_id+'|'+b.razorpay_subscription_id).digest('hex');
+  const ok=RZP_KEY_SECRET && expected===b.razorpay_signature;
+  console.log('[payment] verify-subscription',b.razorpay_subscription_id,ok?'OK':'FAILED');
+  if(ok) storePayment({at:new Date().toISOString(),subscription_id:b.razorpay_subscription_id,payment_id:b.razorpay_payment_id,plan:'creator_1m',email:b.email,instagram:b.instagram,auto_renew:true});
+  res.writeHead(ok?200:400,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({verified:ok}));
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (req.method === 'GET' && url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, service: 'pinkdm-backend', version: '1.1.0' }));
+    return res.end(JSON.stringify({ ok: true, service: 'pinkdm-backend', version: '1.2.0' }));
   }
 
   // Meta webhook verification handshake
@@ -162,6 +221,13 @@ const server = http.createServer((req, res) => {
 <h2>🎀 PinkDM</h2><p>Instagram connection coming soon. Your account link will be completed here.</p>
 <p><a href="https://pinkdm.in">Back to pinkdm.in</a></p></body></html>`);
   }
+
+
+  if (req.method === 'OPTIONS' && url.pathname.startsWith('/api/')) { cors(res); res.writeHead(204); return res.end(); }
+  if (req.method === 'POST' && url.pathname === '/api/create-order') return handleCreateOrder(req,res);
+  if (req.method === 'POST' && url.pathname === '/api/verify-payment') return handleVerifyPayment(req,res);
+  if (req.method === 'POST' && url.pathname === '/api/create-subscription') return handleCreateSubscription(req,res);
+  if (req.method === 'POST' && url.pathname === '/api/verify-subscription') return handleVerifySubscription(req,res);
 
   res.writeHead(404, { 'Content-Type': 'text/plain' });
   res.end('Not found');
