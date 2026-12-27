@@ -157,7 +157,7 @@ async function handleCreateSubscription(req,res){
   console.log('[payment] create-subscription',r.status,JSON.stringify(j).slice(0,500));
   if(!r.ok){ res.writeHead(502,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Could not create subscription',detail:(j.error&&j.error.description)||''})); }
   res.writeHead(200,{'Content-Type':'application/json'});
-  res.end(JSON.stringify({subscription_id:j.id,key_id:RZP_KEY_ID}));
+  res.end(JSON.stringify({subscription_id:j.id,key_id:RZP_KEY_ID,short_url:j.short_url||''}));
 }
 async function handleVerifySubscription(req,res){
   cors(res);
