@@ -15,6 +15,7 @@ const KEYWORD = (process.env.KEYWORD || 'LINK').toLowerCase();
 const DM_MESSAGE = process.env.DM_MESSAGE ||
   'Hi! Thanks for your comment. Here is your link: https://pinkdm.in';
 const GRAPH_VERSION = process.env.GRAPH_VERSION || 'v21.0';
+let IG_USER_ID = process.env.IG_USER_ID || '';
 
 const DATA_DIR = path.join(__dirname, 'data');
 const EVENTS_FILE = path.join(DATA_DIR, 'events.json');
@@ -49,7 +50,8 @@ async function sendPrivateReply(commentId, text) {
     console.warn('[warn] PAGE_ACCESS_TOKEN not set — DM not sent (would send to comment', commentId + ')');
     return { skipped: true };
   }
-  const url = `https://graph.facebook.com/${GRAPH_VERSION}/me/messages?access_token=${encodeURIComponent(PAGE_ACCESS_TOKEN)}`;
+  const senderId = IG_USER_ID || 'me';
+  const url = `https://graph.facebook.com/${GRAPH_VERSION}/${senderId}/messages?access_token=${encodeURIComponent(PAGE_ACCESS_TOKEN)}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -61,6 +63,27 @@ async function sendPrivateReply(commentId, text) {
   const body = await res.text();
   console.log('[dm] Graph API response', res.status, body);
   return { status: res.status, body };
+}
+
+// Unified Login: dashboard webhook fields alone do not enable an account.
+// Each IG account must also be subscribed via /{ig-id}/subscribed_apps.
+async function subscribeInstagramAccounts() {
+  if (!PAGE_ACCESS_TOKEN) return;
+  try {
+    let ids = IG_USER_ID ? [IG_USER_ID] : [];
+    if (!ids.length) {
+      const r = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/me/assigned_instagram_accounts?fields=id,username&access_token=${encodeURIComponent(PAGE_ACCESS_TOKEN)}`);
+      const j = await r.json();
+      console.log('[setup] assigned_instagram_accounts', r.status, JSON.stringify(j));
+      ids = (j.data || []).map(a => a.id).filter(Boolean);
+      if (ids.length) IG_USER_ID = ids[0];
+    }
+    for (const id of ids) {
+      const r = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${id}/subscribed_apps?subscribed_fields=comments,messages&access_token=${encodeURIComponent(PAGE_ACCESS_TOKEN)}`, { method: 'POST' });
+      console.log('[setup] subscribed_apps', id, r.status, await r.text());
+    }
+    if (!ids.length) console.warn('[setup] No IG account found for token — set IG_USER_ID env var in Render');
+  } catch (e) { console.error('[setup] subscribe failed:', e); }
 }
 
 async function handleWebhookEvent(payload) {
@@ -93,7 +116,7 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, service: 'pinkdm-backend', version: '1.0.0' }));
+    return res.end(JSON.stringify({ ok: true, service: 'pinkdm-backend', version: '1.1.0' }));
   }
 
   // Meta webhook verification handshake
@@ -144,4 +167,4 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
-server.listen(PORT, () => console.log(`PinkDM backend listening on port ${PORT}`));
+server.listen(PORT, () => { console.log(`PinkDM backend listening on port ${PORT}`); subscribeInstagramAccounts(); });
