@@ -1,0 +1,1 @@
+{"description":"PinkDM Instagram auto-DM backend (webhook receiver + keyword DM sender)","engines":{"node":">=18"},"main":"server.js","name":"pinkdm-backend","scripts":{"start":"node server.js"},"version":"1.0.0"}
