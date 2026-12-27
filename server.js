@@ -152,7 +152,7 @@ async function handleCreateSubscription(req,res){
   const b=await jsonBody(req);
   if(!RZP_KEY_ID||!RZP_KEY_SECRET||!RZP_PLAN_CREATOR){ res.writeHead(503,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Subscription not configured yet'})); }
   const startAt=Math.floor(Date.now()/1000)+30*24*3600;
-  const r=await fetch('https://api.razorpay.com/v1/subscriptions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Basic '+Buffer.from(RZP_KEY_ID+':'+RZP_KEY_SECRET).toString('base64')},body:JSON.stringify({plan_id:RZP_PLAN_CREATOR,total_count:120,start_at:startAt,customer_notify:1,upfront_amount:5900,notes:{plan:'creator_1m',email:String(b.email||'').slice(0,100),instagram:String(b.instagram||'').slice(0,50)}})});
+  const r=await fetch('https://api.razorpay.com/v1/subscriptions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Basic '+Buffer.from(RZP_KEY_ID+':'+RZP_KEY_SECRET).toString('base64')},body:JSON.stringify({plan_id:RZP_PLAN_CREATOR,total_count:120,start_at:startAt,customer_notify:1,addons:[{item:{name:'PinkDM Creator first month',amount:5900,currency:'INR'}}],notes:{plan:'creator_1m',email:String(b.email||'').slice(0,100),instagram:String(b.instagram||'').slice(0,50)}})});
   const j=await r.json();
   console.log('[payment] create-subscription',r.status,JSON.stringify(j).slice(0,500));
   if(!r.ok){ res.writeHead(502,{'Content-Type':'application/json'}); return res.end(JSON.stringify({error:'Could not create subscription',detail:(j.error&&j.error.description)||''})); }
